@@ -1,0 +1,173 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local aimbotEnabled = false
+local espData = {}
+
+local function showMeow()
+    pcall(function()
+        local screenGui = Instance.new("ScreenGui")
+        screenGui.Name = "MeowGui"
+        screenGui.Parent = LocalPlayer.PlayerGui
+        local textLabel = Instance.new("TextLabel")
+        textLabel.Size = UDim2.new(1, 0, 1, 0)
+        textLabel.BackgroundTransparency = 1
+        textLabel.Text = "meow"
+        textLabel.TextScaled = true
+        textLabel.Font = Enum.Font.GothamBold
+        textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        textLabel.Parent = screenGui
+        game:GetService("TweenService"):Create(
+            textLabel,
+            TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            {TextTransparency = 1}
+        ):Play()
+        task.wait(2)
+        screenGui:Destroy()
+    end)
+end
+task.spawn(showMeow)
+
+local function getPlayerColor(player)
+    if player.Team and player.Team.TeamColor then
+        return player.Team.TeamColor.Color
+    end
+    return Color3.fromRGB(0, 255, 0)
+end
+
+local function addESP(player)
+    if player == LocalPlayer then return end
+    local character = player.Character
+    if not character then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "GlowESP"
+    highlight.Adornee = character
+    highlight.FillTransparency = 1
+    highlight.OutlineTransparency = 0
+    highlight.OutlineColor = getPlayerColor(player)
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = character
+
+    espData[player] = {highlight = highlight}
+
+    player:GetPropertyChangedSignal("Team"):Connect(function()
+        if highlight then
+            highlight.OutlineColor = getPlayerColor(player)
+        end
+    end)
+end
+
+local function removeESP(player)
+    local data = espData[player]
+    if data and data.highlight then
+        data.highlight:Destroy()
+        espData[player] = nil
+    end
+end
+
+Players.PlayerAdded:Connect(addESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+for _, player in ipairs(Players:GetPlayers()) do
+    addESP(player)
+end
+
+local function onCharacterAdded(player)
+    player.CharacterAdded:Connect(function()
+        task.wait(0.1)
+        removeESP(player)
+        addESP(player)
+    end)
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+    onCharacterAdded(player)
+end
+Players.PlayerAdded:Connect(onCharacterAdded)
+
+local function isTeamEnemy(player)
+    if player == LocalPlayer then return false end
+    if not player.Team or not LocalPlayer.Team then return true end
+    return player.Team ~= LocalPlayer.Team
+end
+
+local function hasForceField(character)
+    return character:FindFirstChildOfClass("ForceField") ~= nil
+end
+
+local function isVisible(part)
+    if not part then return false end
+    local cameraPos = Camera.CFrame.Position
+    local direction = (part.Position - cameraPos).Unit
+    local distance = (part.Position - cameraPos).Magnitude
+
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+    local ignoreList = {}
+    if LocalPlayer.Character then
+        table.insert(ignoreList, LocalPlayer.Character)
+    end
+    if part.Parent then
+        table.insert(ignoreList, part.Parent)
+    end
+    raycastParams.FilterDescendantsInstances = ignoreList
+
+    local result = workspace:Raycast(cameraPos, direction * distance, raycastParams)
+    return result == nil
+end
+
+local function getBestTarget()
+    local bestDist = math.huge
+    local bestTarget = nil
+    local cameraPos = Camera.CFrame.Position
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isTeamEnemy(player) then
+            local character = player.Character
+            if character then
+                if hasForceField(character) then continue end
+                local targetPart = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+                if targetPart and isVisible(targetPart) then
+                    local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+                    if onScreen then
+                        local dist = (targetPart.Position - cameraPos).Magnitude
+                        if dist < bestDist then
+                            bestDist = dist
+                            bestTarget = targetPart
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestTarget
+end
+
+local function aimAt(target)
+    if not target then return end
+    local targetPos = target.Position
+    local cameraPos = Camera.CFrame.Position
+    local direction = (targetPos - cameraPos).Unit
+    local newCFrame = CFrame.new(cameraPos, cameraPos + direction)
+    Camera.CFrame = newCFrame
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.K then
+        aimbotEnabled = not aimbotEnabled
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if aimbotEnabled then
+        local target = getBestTarget()
+        if target then
+            aimAt(target)
+        end
+    end
+end)
